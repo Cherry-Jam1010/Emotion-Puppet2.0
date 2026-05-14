@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>情绪木偶 - 应用实践台</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./pixi.min.js"></script>
+  <script src="./live2dcubismcore.min.js"></script>
+  <script>
+    window.process = window.process || { env: { NODE_ENV: "production" } };
+    if (window.Live2DCubismCore && !window.Live2DCubismCore.Memory) {
+      window.Live2DCubismCore.Memory = {
+        initializeAmountOfMemory: function () {},
+      };
+    }
+  </script>
+  <script src="./cubism4.js"></script>
+  <script defer src="./vendor/face-api.min.js"></script>
+</head>
+<body class="practice-page">
+  <main class="practice-shell">
+    <header class="practice-header">
+      <a class="ghost-button small-button" href="./">回主页</a>
+      <div class="practice-header-copy">
+        <p class="section-tag">应用实践台</p>
+        <h1>创作者看片、诊断和复盘</h1>
+        <p>左边保留完整的视频观看空间，右边聚焦目标情绪、EEG 结果和创作建议。摄像头独立悬浮，不会挡住你看片。</p>
+      </div>
+      <a class="ghost-button small-button" href="./index.html">去功能展示台</a>
+    </header>
+
+    <section class="panel practice-guide-panel">
+      <header class="panel-head">
+        <div>
+          <p class="section-tag">第一次使用</p>
+          <h2>先照这个顺序走，最不容易迷路</h2>
+        </div>
+      </header>
+
+      <div class="practice-guide-grid">
+        <article>
+          <span class="mini-tag">Step 1</span>
+          <strong>先载入视频</strong>
+          <p>可以直接导入你自己的片段，也可以先用下方免费素材做演示。</p>
+        </article>
+        <article>
+          <span class="mini-tag">Step 2</span>
+          <strong>设定目标情绪</strong>
+          <p>明确你希望观众感到快乐、惊讶还是平静，然后再运行 EEG 判断。</p>
+        </article>
+        <article>
+          <span class="mini-tag">Step 3</span>
+          <strong>播完后直接看情绪变化片段</strong>
+          <p>系统会把你观看过程中的情绪变化按时间列出来，你只需要回看这些片段就知道该改哪里。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="practice-layout">
+      <section class="practice-video-panel panel">
+        <header class="panel-head">
+          <div>
+            <p class="section-step">第一部分</p>
+            <p class="section-tag">视频空间</p>
+            <h2>片段观看区</h2>
+          </div>
+          <div class="button-row compact-row">
+            <label class="ghost-button small-button upload-button">
+              导入本地视频
+              <input id="practiceVideoInput" type="file" accept="video/*" hidden>
+            </label>
+            <button class="ghost-button small-button" id="clearVideoBtn" type="button">清空视频</button>
+          </div>
+        </header>
+
+        <article class="practice-link-card">
+          <div>
+            <span class="mini-tag">推荐免费素材</span>
+            <strong>先用一个更容易激发快乐情绪的演示片段</strong>
+            <p>建议先下载 Pexels 的人物微笑/大笑素材，适合练习“目标情绪是否被激发起来”的整条流程。</p>
+          </div>
+          <a class="primary-button" id="sampleVideoLink" href="https://www.pexels.com/video/people-smiling-and-laughing-9305950/" target="_blank" rel="noreferrer">打开示例素材</a>
+        </article>
+
+        <div class="practice-video-stage">
+          <video id="practiceVideoPlayer" controls preload="metadata"></video>
+          <div class="practice-video-empty" id="practiceVideoEmpty">
+            <span class="mini-tag">Video Stage</span>
+            <p>这里专门留给你看片。建议先把片段放进来，再一边看一边做快速判断和深度诊断。</p>
+          </div>
+        </div>
+
+        <div class="practice-video-note">
+          <p id="practiceVideoNote">当前还没有载入视频。你也可以先不放视频，直接用 EEG 试次跑通流程。</p>
+          <p class="practice-inline-note" id="videoTrackingHint">当视频开始播放后，系统会尝试同步记录你在观看过程中的面部情绪变化，用来和 EEG 结果做对应。</p>
+        </div>
+
+        <section class="practice-video-timeline-panel">
+          <div class="report-head">
+            <span class="mini-tag">实时情绪时间轴</span>
+            <strong id="emotionTimelineStatusText">等待播放视频</strong>
+          </div>
+
+          <div class="emotion-timeline-shell">
+            <div class="emotion-timeline" id="emotionTimeline">
+              <div class="emotion-selection-box" id="emotionSelectionBox"></div>
+            </div>
+            <div class="emotion-timeline-scale">
+              <span id="timelineStartLabel">00:00</span>
+              <span id="timelineSelectionLabel">当前时间框：--</span>
+              <span id="timelineEndLabel">00:00</span>
+            </div>
+          </div>
+
+          <div class="timeline-range-controls">
+            <label>
+              <span>时间框起点</span>
+              <input id="selectionStartRange" type="range" min="0" max="0" step="0.1" value="0">
+            </label>
+            <label>
+              <span>时间框终点</span>
+              <input id="selectionEndRange" type="range" min="0" max="0" step="0.1" value="0">
+            </label>
+          </div>
+
+          <div class="timeline-action-row">
+            <button class="primary-button" id="playSelectionBtn" type="button">播放当前时间窗</button>
+            <p class="practice-inline-note selection-playback-status" id="selectionPlaybackStatusText">视频播放完后，你可以直接回放当前时间窗，并让虚拟人进入这一段的观众模拟状态。</p>
+          </div>
+
+          <p class="practice-inline-note" id="rangeSelectionHint">播放结束后，你可以直接调整这个时间框的长度，只针对框内视频生成建议。</p>
+        </section>
+      </section>
+
+      <aside class="practice-analysis-side">
+        <section class="panel practice-control-panel">
+          <header class="panel-head">
+            <div>
+              <p class="section-step">第三部分</p>
+              <p class="section-tag">可选 EEG 分析</p>
+              <h2>如果你还想结合 EEG，再展开这里</h2>
+            </div>
+            <button class="ghost-button small-button" id="refreshProvidersBtn" type="button">检查连接</button>
+          </header>
+
+          <p class="practice-inline-note">如果你现在只想通过摄像头定位“哪段视频需要修改”，不用先填下面这些项。直接播放视频，播完看“观看后情绪变化片段”就可以。</p>
+
+          <div class="practice-preset-row">
+            <button class="scenario-card" id="presetHappyBtn" type="button">
+              <span class="mini-tag">推荐预设</span>
+              <strong>快乐片段</strong>
+              <p>适合喜剧、轻松、反应镜头。</p>
+            </button>
+            <button class="scenario-card" id="presetSurpriseBtn" type="button">
+              <span class="mini-tag">推荐预设</span>
+              <strong>惊讶片段</strong>
+              <p>适合反转、揭示和突然变化。</p>
+            </button>
+            <button class="scenario-card" id="presetCalmBtn" type="button">
+              <span class="mini-tag">推荐预设</span>
+              <strong>平静片段</strong>
+              <p>适合治愈、陪伴和舒缓节奏。</p>
+            </button>
+          </div>
+
+          <form id="practiceForm" class="control-form">
+            <p class="practice-inline-note" id="practiceActionHint">建议先点击一次“快速判断”，如果结果不理想，再点击“生成深度诊断”。</p>
+
+            <details class="advanced-panel">
+              <summary>展开 EEG 参数和目标设置</summary>
+
+              <label>
+                <span>目标情绪</span>
+                <select id="targetEmotionSelect">
+                  <option value="Happy">快乐 Happy</option>
+                  <option value="Surprise">惊讶 Surprise</option>
+                  <option value="Neutral">平静 Neutral</option>
+                  <option value="Sad">悲伤 Sad</option>
+                  <option value="Fear">恐惧 Fear</option>
+                  <option value="Disgust">厌恶 Disgust</option>
+                  <option value="Anger">愤怒 Anger</option>
+                </select>
+              </label>
+
+              <div class="field-row field-row-two">
+                <label>
+                  <span>片段名</span>
+                  <input id="segmentNameInput" type="text" placeholder="例如：喜剧片段 A-03">
+                </label>
+                <label>
+                  <span>关键时刻</span>
+                  <input id="expectedMomentInput" type="text" placeholder="例如：00:42-00:58 包袱揭示">
+                </label>
+              </div>
+
+              <label>
+                <span>创作目标</span>
+                <textarea id="creativeGoalInput" rows="3" placeholder="例如：希望观众在主角表情被看见后，明显进入快乐和放松。"></textarea>
+              </label>
+
+              <label>
+                <span>接口地址</span>
+                <input id="apiBaseInput" type="text" value="http://127.0.0.1:8000" autocomplete="off">
+              </label>
+
+              <div class="field-row field-row-three">
+                <label>
+                  <span>受试者编号</span>
+                  <input id="subjectIdInput" type="number" min="1" value="1">
+                </label>
+                <label>
+                  <span>试次编号</span>
+                  <input id="trialIdInput" type="number" min="1" max="80" value="1">
+                </label>
+                <label>
+                  <span>步长</span>
+                  <input id="strideInput" type="number" min="1" value="4">
+                </label>
+              </div>
+
+              <div class="field-row field-row-two">
+                <label>
+                  <span>关键 AOI 命中率</span>
+                  <input id="keyAoiHitRateInput" type="number" min="0" max="1" step="0.01" placeholder="0.00 - 1.00">
+                </label>
+                <label>
+                  <span>切镜恢复时间 ms</span>
+                  <input id="cutRecoveryMsInput" type="number" min="0" step="1" placeholder="例如 620">
+                </label>
+              </div>
+            </details>
+
+            <div class="button-row">
+              <button class="primary-button" id="practiceRunBtn" type="submit">快速判断</button>
+              <button class="ghost-button" id="practiceAnalyzeBtn" type="button">生成深度诊断</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel practice-insight-panel">
+          <header class="panel-head">
+            <div>
+              <p class="section-step">第四部分</p>
+              <p class="section-tag">结果摘要</p>
+              <h2>给创作者看的侧栏结论</h2>
+            </div>
+          </header>
+
+          <div class="practice-summary-grid">
+            <article class="detail-card">
+              <span class="mini-tag">诊断状态</span>
+              <p id="diagnosisStatusText">还没有开始分析。</p>
+            </article>
+            <article class="detail-card">
+              <span class="mini-tag">主要问题</span>
+              <p id="primaryIssueText">当目标情绪没有成功激发时，这里会显示最值得优先排查的问题。</p>
+            </article>
+            <article class="detail-card">
+              <span class="mini-tag">下一步建议</span>
+              <p id="nextActionText">先载入片段并设置目标情绪，然后点击“快速判断”。</p>
+            </article>
+          </div>
+
+          <article class="detail-card practice-conclusion-card">
+            <span class="mini-tag">综合创作建议</span>
+            <p id="comprehensiveSuggestionText">这里会把 EEG 的整体判断、你当前时间框内的情绪变化和虚拟人的局部观众模拟合并成一段完整建议。</p>
+          </article>
+
+          <div class="detail-grid practice-fusion-grid">
+            <article class="detail-card">
+              <span class="mini-tag">EEG 在判断什么</span>
+              <p id="eegRoleText">EEG 负责判断这个片段整体有没有把目标情绪真正激发起来。</p>
+            </article>
+            <article class="detail-card">
+              <span class="mini-tag">摄像头在补什么</span>
+              <p id="cameraRoleText">摄像头负责记录你看片过程中的情绪变化轨迹，用来解释问题发生在什么时候。</p>
+            </article>
+          </div>
+
+          <article class="detail-card practice-conclusion-card">
+            <span class="mini-tag">联动结论</span>
+            <p id="integratedConclusionText">这里会把 EEG 的整体判断和摄像头的观看轨迹合并成一句更完整的结论。</p>
+          </article>
+
+          <article class="detail-card practice-timeline-card">
+            <div class="report-head">
+              <span class="mini-tag">当前时间框建议</span>
+            </div>
+            <p id="selectedRangeSuggestionText">播放结束后，先拉出一个时间框，这里会只针对框内视频给建议。</p>
+            <ul class="detail-list" id="editSuggestionList">
+              <li>等待播放结束后生成建议。</li>
+            </ul>
+          </article>
+
+          <details class="advanced-panel practice-detail-drawer">
+            <summary>展开详细轨迹和报告</summary>
+
+            <article class="detail-card practice-timeline-card">
+              <div class="report-head">
+                <span class="mini-tag">观看情绪轨迹</span>
+                <strong id="cameraTrackingStatusText">等待开始播放视频</strong>
+              </div>
+              <ul class="detail-list" id="cameraTimelineList">
+                <li>播放视频后，这里会按时间列出你观看过程中的主要情绪变化。</li>
+              </ul>
+            </article>
+
+            <article class="detail-card practice-timeline-card">
+              <div class="report-head">
+                <span class="mini-tag">观看后情绪变化片段</span>
+                <strong id="emotionReplaySummaryText">播放结束后自动生成</strong>
+              </div>
+              <div class="practice-replay-list" id="emotionReplayList">
+                <p class="practice-inline-note">视频播放结束后，这里会直接框出值得回看的情绪变化区间。</p>
+              </div>
+            </article>
+
+            <article class="report-card">
+              <div class="report-head">
+                <span class="mini-tag">报告摘录</span>
+                <button class="ghost-button small-button" id="copyReportBtn" type="button">复制报告</button>
+              </div>
+              <pre id="reportMarkdown">生成深度诊断后，这里会出现一份适合直接汇报或复盘的 markdown 报告。</pre>
+            </article>
+          </details>
+        </section>
+      </aside>
+
+      <aside class="practice-avatar-side">
+        <section class="panel practice-avatar-panel">
+          <header class="panel-head">
+            <div>
+              <p class="section-step">第二部分</p>
+              <p class="section-tag">虚拟人</p>
+              <h2>创作搭档</h2>
+            </div>
+          </header>
+
+          <div class="practice-avatar-stage hero-stage compact-stage" id="avatarStage" data-expression="neutral" data-motion-scale="0.58">
+            <canvas id="live2dCanvas"></canvas>
+            <div class="avatar-glow"></div>
+          </div>
+
+          <p class="avatar-emotion-chip" id="avatarEmotionChip">待分析</p>
+
+          <div class="avatar-data-hidden" aria-hidden="true">
+            <span id="practiceAvatarModeText">虚拟导演模式</span>
+            <span id="dominantEmotion">平静</span>
+            <span id="targetMatchValue">-</span>
+            <span id="cameraEmotionText">未检测</span>
+            <p id="practiceDirectorText">这里会用一句最重要的话告诉你：当前片段有没有把你预期的情绪激发起来，以及下一步该看哪里。</p>
+            <p id="audienceSimulationText">播放结束后，虚拟人会结合 EEG 和你选中的时间框，模拟这个局部时段里观众更像是什么情感状态。</p>
+            <p id="selectedWindowText">当前时间框：--</p>
+          </div>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <aside class="floating-camera" id="floatingCamera">
+    <div class="floating-camera-head" id="floatingCameraHead">
+      <div>
+        <p class="section-step">可拖动悬浮窗</p>
+        <span class="mini-tag">实时面部情绪</span>
+        <strong>摄像头观察窗</strong>
+      </div>
+      <div class="button-row compact-row">
+        <button class="ghost-button small-button" id="toggleCameraFloatBtn" type="button">缩小</button>
+        <button class="ghost-button small-button" id="startCameraBtn" type="button">开启</button>
+        <button class="ghost-button small-button" id="stopCameraBtn" type="button">关闭</button>
+      </div>
+    </div>
+
+    <div class="floating-camera-body" id="floatingCameraBody">
+      <div class="floating-camera-stage">
+        <video id="cameraVideo" autoplay muted playsinline></video>
+        <div class="camera-overlay">
+          <span id="cameraStatusText">摄像头未开启</span>
+        </div>
+      </div>
+
+      <div class="metric-grid">
+        <article>
+          <span>面部主导情绪</span>
+          <strong id="cameraEmotionFloatingText">未检测</strong>
+        </article>
+        <article>
+          <span>识别置信度</span>
+          <strong id="cameraConfidenceText">-</strong>
+        </article>
+        <article>
+          <span>与目标一致性</span>
+          <strong id="cameraAlignmentText">-</strong>
+        </article>
+      </div>
+
+      <div class="probability-list mini-probability-list camera-probability-list" id="cameraProbabilityList">
+        <div class="probability-item">
+          <strong>等待中</strong>
+          <div class="probability-track">
+            <div class="probability-fill" style="width: 8%"></div>
+          </div>
+          <span>0%</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <script src="./live2d-manager.js"></script>
+  <script src="./practice.js"></script>
+</body>
+</html>

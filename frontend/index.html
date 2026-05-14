@@ -4,14 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>情绪木偶</title>
-  <link rel="preconnect" href="https://images.unsplash.com">
-  <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="stylesheet" href="./styles.css">
   <script src="./pixi.min.js"></script>
   <script src="./live2dcubismcore.min.js"></script>
   <script>
-    // pixi-live2d-display 的 cubism4.js 用 webpack 打包，内部引用了 process.env
-    // 浏览器没有 process，需要在此 polyfill
     window.process = window.process || { env: { NODE_ENV: "production" } };
     if (window.Live2DCubismCore && !window.Live2DCubismCore.Memory) {
       window.Live2DCubismCore.Memory = {
@@ -20,104 +16,144 @@
     }
   </script>
   <script src="./cubism4.js"></script>
+  <script defer src="./vendor/face-api.min.js"></script>
 </head>
-<body>
+<body class="display-page">
   <main class="page-shell">
     <section class="hero-band">
       <div class="hero-backdrop"></div>
       <div class="hero-mask"></div>
       <div class="hero-inner">
         <div class="hero-copy">
-          <p class="hero-tag">脑机情绪数字生命</p>
+          <div class="display-nav">
+            <a class="ghost-button small-button" href="./">回主页</a>
+            <a class="ghost-button small-button" href="./practice.html">去应用实践台</a>
+          </div>
+          <p class="hero-tag">EEG / 面部情绪 / 虚拟人反馈</p>
           <h1>情绪木偶</h1>
-          <p class="hero-text">把脑电里的情绪判断、自然文本和语音表达连成一条可联调的数字生命链路。</p>
+          <p class="hero-text">
+            功能展示台只保留最核心的三件事：看 EEG 的整体判断，看摄像头的实时情绪反馈，
+            看虚拟人如何把这两路信息转成更直观的观众状态表达。
+          </p>
           <div class="hero-actions">
             <button class="primary-button" id="openGuideBtn" type="button">查看使用说明</button>
-            <button class="ghost-button" id="jumpControlBtn" type="button">直接开始联调</button>
+            <button class="ghost-button" id="jumpControlBtn" type="button">进入联调区</button>
           </div>
+
+          <section class="voice-panel hero-note-card">
+            <div>
+              <p class="section-tag">虚拟人反馈</p>
+              <p class="voice-text" id="frontendText">
+                先启动本地服务，再选择一种联调路径。你可以只看 EEG，也可以打开摄像头，
+                让虚拟人根据你的表情和分析结果做出更真实的回应。
+              </p>
+            </div>
+            <audio id="audioPlayer" preload="none" hidden></audio>
+          </section>
+
+          <section class="hero-overview panel">
+            <header class="panel-head">
+              <div>
+                <p class="section-tag">展示台导览</p>
+                <h2>先看目标，再看联动，最后看归因</h2>
+              </div>
+            </header>
+
+            <div class="hero-overview-grid">
+              <article>
+                <span class="mini-tag">Step 1</span>
+                <strong>设置目标情绪</strong>
+                <p>先定义这段内容希望激发什么情绪，再进入 EEG 与摄像头联调。</p>
+              </article>
+              <article>
+                <span class="mini-tag">Step 2</span>
+                <strong>同步观察两路反馈</strong>
+                <p>中部结果区会并列展示 EEG 分布、摄像头情绪和诊断状态，方便对照。</p>
+              </article>
+              <article>
+                <span class="mini-tag">Step 3</span>
+                <strong>必要时再做深度诊断</strong>
+                <p>只有在目标没有被稳定激发时，才继续查看失败时间窗和修改建议。</p>
+              </article>
+            </div>
+          </section>
         </div>
 
-        <div class="hero-stage" id="avatarStage" data-expression="neutral">
-          <canvas id="live2dCanvas"></canvas>
-          <div class="avatar-glow"></div>
-
-          <div class="stage-card stage-card-top">
-            <span>当前情绪</span>
-            <strong id="dominantEmotion">平静</strong>
+        <aside class="hero-stage" id="avatarStage" data-expression="neutral" aria-label="右侧虚拟人展示区">
+          <div class="floating-avatar-bar">
+            <span class="mini-tag">固定悬浮虚拟人</span>
           </div>
 
-          <div class="stage-card stage-card-middle">
-            <span>动作状态</span>
+          <div class="display-live2d-shell">
+            <canvas id="live2dCanvas"></canvas>
+            <div class="avatar-glow"></div>
+          </div>
+
+          <div class="display-avatar-chip-row">
+            <div class="stage-card display-stage-card">
+              <span>当前情绪</span>
+              <strong id="dominantEmotion">平静</strong>
+            </div>
+          </div>
+
+          <div class="display-hidden-data" aria-hidden="true">
+            <button id="guideBtn" type="button"></button>
             <strong id="animationState">平静待机</strong>
+            <strong id="valenceValue">0.00</strong>
+            <strong id="arousalValue">0.00</strong>
+            <strong id="confidenceValue">0.00</strong>
+            <p id="avatarModeStatusText">当前由 EEG 结果驱动虚拟人的表情和节奏。</p>
+            <p id="systemMoodText">平静、观察中</p>
+            <p id="responseStyleText">自然、稳定、可对话</p>
+            <p id="promptHintText">等待新的情绪状态。</p>
+            <p id="ttsStyleText">自然交谈</p>
           </div>
-
-          <div class="stage-card stage-card-bottom">
-            <div class="stage-metric">
-              <span>愉悦度</span>
-              <strong id="valenceValue">0.00</strong>
-            </div>
-            <div class="stage-metric">
-              <span>唤醒度</span>
-              <strong id="arousalValue">0.00</strong>
-            </div>
-            <div class="stage-metric">
-              <span>置信度</span>
-              <strong id="confidenceValue">0.00</strong>
-            </div>
-          </div>
-        </div>
-
-        <section class="voice-panel">
-          <div>
-            <p class="section-tag">木偶此刻想说</p>
-            <p class="voice-text" id="frontendText">先检查连接状态，然后点击“开始联调”。</p>
-          </div>
-          <audio id="audioPlayer" controls preload="none"></audio>
-        </section>
+        </aside>
       </div>
     </section>
 
     <section class="content-band">
-      <div class="content-grid">
-        <aside class="control-column" id="controlSection">
-          <section class="panel steps-panel">
-            <header class="panel-head">
-              <div>
-                <p class="section-tag">操作顺序</p>
-                <h2>三步开始</h2>
-              </div>
-              <button class="ghost-button small-button" id="guideBtn" type="button">说明</button>
-            </header>
-
-            <ol class="steps-list">
-              <li>
-                <strong>先检查连接</strong>
-                <span>点击“刷新连接状态”，确认后端、豆包和语音能力是否可用。</span>
-              </li>
-              <li>
-                <strong>设置一次输入</strong>
-                <span>选择受试者编号、试次、输入文本，以及文本和语音的生成方式。</span>
-              </li>
-              <li>
-                <strong>开始联调</strong>
-                <span>点击按钮后，页面会展示情绪判断、回复文本、语音状态和音频播放结果。</span>
-              </li>
-            </ol>
-          </section>
-
+      <div class="content-grid experience-grid" id="controlSection">
+        <aside class="control-column">
           <section class="panel control-panel">
             <header class="panel-head">
               <div>
-                <p class="section-tag">联调面板</p>
-                <h2>本次输入</h2>
+                <p class="section-tag">快速联调</p>
+                <h2>先判断这段内容有没有达到预期情绪</h2>
               </div>
-              <button class="ghost-button small-button" id="refreshProvidersBtn" type="button">刷新连接状态</button>
             </header>
+
+            <div class="scenario-row">
+              <button class="scenario-card" id="scenarioHappy" type="button">
+                <span class="mini-tag">喜剧</span>
+                <strong>希望观众快乐</strong>
+                <p>快速填入快乐目标和喜剧片段语境。</p>
+              </button>
+              <button class="scenario-card" id="scenarioSurprise" type="button">
+                <span class="mini-tag">反转</span>
+                <strong>希望观众惊讶</strong>
+                <p>快速填入惊讶目标和反转片段语境。</p>
+              </button>
+              <button class="scenario-card" id="scenarioCalm" type="button">
+                <span class="mini-tag">治愈</span>
+                <strong>希望观众平静</strong>
+                <p>快速填入平静目标和舒缓片段语境。</p>
+              </button>
+            </div>
 
             <form id="orchestrateForm" class="control-form">
               <label>
-                <span>接口地址</span>
-                <input id="apiBaseInput" name="apiBase" type="text" value="http://127.0.0.1:8000" autocomplete="off">
+                <span>目标情绪</span>
+                <select id="targetEmotionSelect" name="targetEmotion">
+                  <option value="">仅识别当前情绪</option>
+                  <option value="Happy">快乐 Happy</option>
+                  <option value="Surprise">惊讶 Surprise</option>
+                  <option value="Neutral">平静 Neutral</option>
+                  <option value="Sad">悲伤 Sad</option>
+                  <option value="Fear">恐惧 Fear</option>
+                  <option value="Disgust">厌恶 Disgust</option>
+                  <option value="Anger">愤怒 Anger</option>
+                </select>
               </label>
 
               <div class="field-row field-row-three">
@@ -135,113 +171,205 @@
                 </label>
               </div>
 
-              <div class="field-row field-row-two">
-                <label>
-                  <span>文本模式</span>
-                  <select id="llmProviderSelect" name="llmProvider">
-                    <option value="stub">本地示例回复</option>
-                    <option value="doubao">豆包自然回复</option>
-                    <option value="openai">兼容接口大模型</option>
-                    <option value="none">只做情绪判断</option>
-                  </select>
-                </label>
-
-                <label>
-                  <span>语音模式</span>
-                  <select id="ttsProviderSelect" name="ttsProvider">
-                    <option value="pyttsx3">本地免费语音</option>
-                    <option value="edge_tts">Edge 中文语音</option>
-                    <option value="emotivoice">EmotiVoice 语音</option>
-                    <option value="voice_soundboard">Voice Soundboard</option>
-                    <option value="stub">只生成语音计划</option>
-                    <option value="piper">本地 Piper 语音</option>
-                    <option value="openai">接口语音</option>
-                    <option value="none">不生成语音</option>
-                  </select>
-                </label>
-              </div>
-
               <label>
-                <span>想对木偶说的话</span>
-                <textarea id="userTextInput" name="userText" rows="4">你现在想对我说什么？</textarea>
+                <span>想对虚拟人说的话</span>
+                <textarea id="userTextInput" name="userText" rows="3">你现在想对我说些什么？</textarea>
               </label>
 
               <div class="button-row">
-                <button class="primary-button" id="runButton" type="submit">开始联调</button>
+                <button class="primary-button" id="runButton" type="submit">基础联调</button>
+                <button class="ghost-button" id="analyzeButton" type="button">深度诊断</button>
                 <button class="ghost-button" id="demoButton" type="button">换一个示例</button>
               </div>
+
+              <details class="advanced-panel display-drawer">
+                <summary>展开高级设置和深度诊断补充信息</summary>
+
+                <div class="display-drawer-body">
+                  <label>
+                    <span>接口地址</span>
+                    <input id="apiBaseInput" name="apiBase" type="text" value="http://127.0.0.1:8000" autocomplete="off">
+                  </label>
+
+                  <div class="field-row field-row-two">
+                    <label>
+                      <span>文本模式</span>
+                      <select id="llmProviderSelect" name="llmProvider">
+                        <option value="stub">本地示例回复</option>
+                        <option value="doubao">豆包自然回复</option>
+                        <option value="openai">OpenAI 兼容接口</option>
+                        <option value="none">只做情绪判断</option>
+                      </select>
+                    </label>
+
+                    <label>
+                      <span>语音模式</span>
+                      <select id="ttsProviderSelect" name="ttsProvider">
+                        <option value="pyttsx3">本地免费语音</option>
+                        <option value="edge_tts">Edge 中文语音</option>
+                        <option value="emotivoice">EmotiVoice</option>
+                        <option value="voice_soundboard">Voice Soundboard</option>
+                        <option value="stub">只生成语音计划</option>
+                        <option value="piper">本地 Piper 语音</option>
+                        <option value="openai">接口语音</option>
+                        <option value="none">不生成语音</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div class="field-row field-row-two">
+                    <label>
+                      <span>片段名</span>
+                      <input id="segmentNameInput" name="segmentName" type="text" placeholder="例如：喜剧片段 A-03">
+                    </label>
+                    <label>
+                      <span>关键时刻</span>
+                      <input id="expectedMomentInput" name="expectedMoment" type="text" placeholder="例如：00:42-00:58 包袱揭示">
+                    </label>
+                  </div>
+
+                  <label>
+                    <span>创作目标</span>
+                    <textarea id="creativeGoalInput" name="creativeGoal" rows="3" placeholder="例如：希望观众在主角表情被看见后，明显进入快乐和放松。"></textarea>
+                  </label>
+
+                  <section class="inline-section">
+                    <div class="inline-section-head">
+                      <span class="section-tag">可选眼动摘要</span>
+                      <p>第一次使用可以不填。只有在要做更细的归因时，再补这些指标。</p>
+                    </div>
+
+                    <div class="field-row field-row-two">
+                      <label>
+                        <span>关键 AOI 命中率</span>
+                        <input id="keyAoiHitRateInput" type="number" min="0" max="1" step="0.01" placeholder="0.00 - 1.00">
+                      </label>
+                      <label>
+                        <span>参考片段 AOI 命中率</span>
+                        <input id="referenceAoiHitRateInput" type="number" min="0" max="1" step="0.01" placeholder="0.00 - 1.00">
+                      </label>
+                    </div>
+
+                    <div class="field-row field-row-two">
+                      <label>
+                        <span>非目标区域占比</span>
+                        <input id="offTargetRatioInput" type="number" min="0" max="1" step="0.01" placeholder="0.00 - 1.00">
+                      </label>
+                      <label>
+                        <span>切镜恢复时间 ms</span>
+                        <input id="cutRecoveryMsInput" type="number" min="0" step="1" placeholder="例如 620">
+                      </label>
+                    </div>
+                  </section>
+                </div>
+              </details>
             </form>
           </section>
-        </aside>
 
-        <div class="result-column">
           <section class="panel status-panel">
             <header class="panel-head">
               <div>
                 <p class="section-tag">运行状态</p>
-                <h2>连接与能力</h2>
+                <h2>当前连接和能力简表</h2>
               </div>
-              <span class="status-pill" id="providerSummary">文本模式：本地示例回复 / 语音模式：本地免费语音</span>
+              <button class="ghost-button small-button" id="refreshProvidersBtn" type="button">刷新连接状态</button>
             </header>
 
-            <div class="provider-grid">
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=80" alt="豆包状态">
-                <div>
-                  <span>豆包文本</span>
-                  <strong id="doubaoStatus">未检测</strong>
+            <p class="display-status-summary status-pill" id="providerSummary">
+              文本模式：本地示例回复 / 语音模式：本地免费语音 / 目标情绪：未设置
+            </p>
+
+            <details class="advanced-panel display-drawer">
+              <summary>查看详细服务状态</summary>
+              <div class="display-drawer-body">
+                <div class="status-list-grid">
+                  <article class="status-item">
+                    <span>豆包文本</span>
+                    <strong id="doubaoStatus">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>OpenAI 兼容接口</span>
+                    <strong id="openaiStatus">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>EmotiVoice</span>
+                    <strong id="emotivoiceStatus">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>Voice Soundboard</span>
+                    <strong id="voiceSoundboardStatus">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>本地免费语音</span>
+                    <strong id="pyttsx3Status">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>Edge 中文语音</span>
+                    <strong id="edgeTtsStatus">未检测</strong>
+                  </article>
+                  <article class="status-item">
+                    <span>Piper</span>
+                    <strong id="piperStatus">未检测</strong>
+                  </article>
                 </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=900&q=80" alt="兼容大模型状态">
-                <div>
-                  <span>兼容接口大模型</span>
-                  <strong id="openaiStatus">未检测</strong>
+              </div>
+            </details>
+          </section>
+        </aside>
+
+        <div class="result-column">
+          <section class="panel camera-panel">
+            <header class="panel-head">
+              <div>
+                <p class="section-tag">实时面部情绪</p>
+                <h2>观众镜像台</h2>
+              </div>
+              <div class="button-row compact-row">
+                <button class="ghost-button small-button" id="startCameraBtn" type="button">开启摄像头</button>
+                <button class="ghost-button small-button" id="stopCameraBtn" type="button">关闭摄像头</button>
+              </div>
+            </header>
+
+            <div class="camera-grid">
+              <div class="camera-stage">
+                <video id="cameraVideo" autoplay muted playsinline></video>
+                <div class="camera-overlay">
+                  <span id="cameraStatusText">摄像头未开启</span>
                 </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321497487-e288fb19713f?auto=format&fit=crop&w=900&q=80" alt="EmotiVoice状态">
-                <div>
-                  <span>EmotiVoice</span>
-                  <strong id="emotivoiceStatus">未检测</strong>
+              </div>
+
+              <div class="camera-side">
+                <div class="metric-grid">
+                  <article>
+                    <span>面部主导情绪</span>
+                    <strong id="cameraEmotionText">未检测</strong>
+                  </article>
+                  <article>
+                    <span>识别置信度</span>
+                    <strong id="cameraConfidenceText">-</strong>
+                  </article>
+                  <article>
+                    <span>与目标一致性</span>
+                    <strong id="cameraAlignmentText">-</strong>
+                  </article>
                 </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=80" alt="VoiceSoundboard状态">
-                <div>
-                  <span>Voice Soundboard</span>
-                  <strong id="voiceSoundboardStatus">未检测</strong>
+
+                <div class="mode-row">
+                  <button class="mode-pill is-active" id="modeEegAnchorBtn" type="button" data-avatar-mode="eeg_anchor">EEG 驱动</button>
+                  <button class="mode-pill" id="modeMirrorBtn" type="button" data-avatar-mode="audience_mirror">面部镜像</button>
+                  <button class="mode-pill" id="modeDirectorBtn" type="button" data-avatar-mode="creative_director">虚拟导演</button>
                 </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=900&q=80" alt="本地语音状态">
-                <div>
-                  <span>本地免费语音</span>
-                  <strong id="pyttsx3Status">未检测</strong>
-                </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321497487-e288fb19713f?auto=format&fit=crop&w=900&q=80" alt="Windows 中文语音状态">
-                <div>
-                  <span>Edge 中文语音</span>
-                  <strong id="edgeTtsStatus">未检测</strong>
-                </div>
-              </article>
-              <article class="provider-card">
-                <img src="https://images.unsplash.com/photo-1516321497487-e288fb19713f?auto=format&fit=crop&w=900&q=80" alt="Piper状态">
-                <div>
-                  <span>Piper 语音</span>
-                  <strong id="piperStatus">未检测</strong>
-                </div>
-              </article>
+
+                <div class="probability-list mini-probability-list" id="cameraProbabilityList"></div>
+              </div>
             </div>
           </section>
 
           <section class="panel emotion-panel">
             <header class="panel-head">
               <div>
-                <p class="section-tag">脑电判断结果</p>
-                <h2>情绪分布</h2>
+                <p class="section-tag">EEG 判断结果</p>
+                <h2>情绪分布与连续指标</h2>
               </div>
             </header>
 
@@ -253,7 +381,7 @@
                 <strong id="intensityValue">0.00</strong>
               </article>
               <article>
-                <span>情绪稳定度</span>
+                <span>情绪稳定性</span>
                 <strong id="stabilityValue">0.00</strong>
               </article>
               <article>
@@ -263,32 +391,82 @@
             </div>
           </section>
 
-          <section class="panel linkage-panel">
+          <section class="panel diagnosis-panel">
             <header class="panel-head">
               <div>
-                <p class="section-tag">联动参数</p>
-                <h2>文字、语音与人格</h2>
+                <p class="section-tag">目标情绪诊断</p>
+                <h2>这段内容是否真正起作用了？</h2>
               </div>
             </header>
 
-            <div class="linkage-grid">
+            <div class="metric-grid diagnosis-metrics">
               <article>
-                <span class="mini-tag">当前心境</span>
-                <p id="systemMoodText">平稳观察中</p>
+                <span>目标情绪</span>
+                <strong id="targetEmotionValue">未设置</strong>
               </article>
               <article>
-                <span class="mini-tag">回复口吻</span>
-                <p id="responseStyleText">安静、自然、可交谈</p>
+                <span>匹配分数</span>
+                <strong id="targetMatchValue">-</strong>
               </article>
               <article>
-                <span class="mini-tag">语音风格</span>
-                <p id="ttsStyleText">自然交谈</p>
-              </article>
-              <article>
-                <span class="mini-tag">提示词摘要</span>
-                <p id="promptHintText">等待新的情绪状态。</p>
+                <span>激发差值</span>
+                <strong id="elicitationGapValue">-</strong>
               </article>
             </div>
+
+            <div class="linkage-grid diagnosis-grid">
+              <article>
+                <span class="mini-tag">诊断状态</span>
+                <p id="diagnosisStatusText">尚未开始评估。</p>
+              </article>
+              <article>
+                <span class="mini-tag">主要问题</span>
+                <p id="primaryIssueText">设置目标情绪后，这里会显示当前片段的核心问题。</p>
+              </article>
+            </div>
+
+            <div class="detail-grid">
+              <article class="detail-card">
+                <span class="mini-tag">证据链</span>
+                <ul class="detail-list" id="diagnosisEvidenceList"></ul>
+              </article>
+              <article class="detail-card">
+                <span class="mini-tag">优化建议</span>
+                <ul class="detail-list" id="diagnosisRecommendationsList"></ul>
+              </article>
+            </div>
+          </section>
+
+          <section class="panel detail-panel">
+            <header class="panel-head">
+              <div>
+                <p class="section-tag">深度诊断结果</p>
+                <h2>失败时间窗与自动报告</h2>
+              </div>
+            </header>
+
+            <div class="detail-grid">
+              <article class="detail-card">
+                <span class="mini-tag">失败时间窗</span>
+                <ul class="detail-list" id="failureWindowsList">
+                  <li>点击“深度诊断”后，这里会列出最值得回看的失败时间窗。</li>
+                </ul>
+              </article>
+              <article class="detail-card">
+                <span class="mini-tag">后续动作</span>
+                <ul class="detail-list" id="followupActionsList">
+                  <li>系统会在这里提示下一步该补什么证据，或者该优先回看哪一类镜头。</li>
+                </ul>
+              </article>
+            </div>
+
+            <article class="report-card">
+              <div class="report-head">
+                <span class="mini-tag">自动报告</span>
+                <button class="ghost-button small-button" id="copyReportBtn" type="button">复制报告</button>
+              </div>
+              <pre id="reportMarkdown">深度诊断完成后，这里会生成可直接用于汇报或复盘的 markdown 报告。</pre>
+            </article>
           </section>
         </div>
       </div>
@@ -300,46 +478,33 @@
       <header class="guide-head">
         <div>
           <p class="section-tag">第一次使用说明</p>
-          <h2>如何使用这个页面</h2>
+          <h2>怎么把它当成一个真正可演示的产品来用？</h2>
         </div>
         <button class="ghost-button small-button" id="closeGuideBtn" type="button">关闭</button>
       </header>
 
       <div class="guide-content">
         <section>
-          <h3>一、先准备什么</h3>
+          <h3>一、先跑基础联调</h3>
           <ul>
-            <li>先启动本地后端接口，默认地址是 <code>http://127.0.0.1:8000</code>。</li>
-            <li>如果要使用豆包文本，请确认当前终端已经配置好 <code>ARK_API_KEY</code> 和 <code>ARK_MODEL</code>。</li>
-            <li>如果要使用 EmotiVoice，请确认项目根目录下已经有 <code>third_party/EmotiVoice</code>，并且模型权重已经下载完整。</li>
+            <li>先设置目标情绪、受试者编号和试次编号，然后点击“基础联调”。</li>
+            <li>系统会返回 EEG 结果，并同步驱动右侧虚拟人的表情与动作。</li>
           </ul>
         </section>
 
         <section>
-          <h3>二、页面怎么操作</h3>
+          <h3>二、再看摄像头镜像</h3>
           <ul>
-            <li>先点击“刷新连接状态”，看豆包和语音模块是否已经就绪。</li>
-            <li>填入受试者编号、试次编号和你想说的话。</li>
-            <li>选择文本模式和语音模式，然后点击“开始联调”。</li>
+            <li>点击“开启摄像头”后，页面会用本地离线模型识别你的面部情绪。</li>
+            <li>切到“面部镜像”模式时，虚拟人会优先跟随你的实时表情变化。</li>
           </ul>
         </section>
 
         <section>
-          <h3>三、结果怎么看</h3>
+          <h3>三、需要时再做深度诊断</h3>
           <ul>
-            <li>页面上方会展示当前情绪、动作状态和核心数值。</li>
-            <li>“情绪分布”会显示七类情绪的概率。</li>
-            <li>“文字、语音与人格”会显示当前心境、回复风格和语音风格。</li>
-            <li>如果语音合成成功，下方音频播放器会自动加载音频。</li>
-          </ul>
-        </section>
-
-        <section>
-          <h3>四、常见问题</h3>
-          <ul>
-            <li>如果豆包状态为未就绪，请检查当前启动后端的终端里是否真的设置了豆包环境变量。</li>
-            <li>如果 EmotiVoice 未就绪，请先检查 <code>third_party/EmotiVoice/outputs</code> 和 <code>third_party/EmotiVoice/WangZeJun/simbert-base-chinese</code> 是否完整。</li>
-            <li>如果想快速试效果，可以先点“换一个示例”。</li>
+            <li>补充片段名、关键时刻、创作目标和可选眼动摘要后，再点击“深度诊断”。</li>
+            <li>系统会生成失败时间窗、证据链、修改建议和一份自动报告。</li>
           </ul>
         </section>
       </div>

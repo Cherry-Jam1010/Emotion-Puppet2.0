@@ -29,6 +29,13 @@ from infer_seed_vii_emotion import (
     predict_feature,
 )
 from providers import doubao_natural_llm, emotivoice_tts, voice_soundboard_tts
+from segment_insights import (
+    build_diagnosis,
+    build_editing_report,
+    build_target_evaluation,
+    display_emotion,
+    normalize_target_emotion,
+)
 
 
 CHECKPOINT_PATH = DEFAULT_CHECKPOINT
@@ -63,6 +70,7 @@ class OrchestrateRequest(BaseModel):
     subject_id: Optional[int] = Field(default=None, description="Subject id from the cached manifest")
     trial_id: Optional[int] = Field(default=None, description="Trial id from the cached manifest")
     stride: int = Field(default=DEFAULT_STRIDE, ge=1, description="Sliding stride on the feature sequence")
+    target_emotion: Optional[str] = Field(default=None, description="Expected target emotion for evaluation")
     user_text: Optional[str] = Field(default=None, description="Latest user utterance")
     session_id: Optional[str] = Field(default=None, description="Frontend session id")
     client_timestamp: Optional[str] = Field(default=None, description="Frontend event timestamp")
@@ -80,6 +88,26 @@ class RealtimeTokenRequest(BaseModel):
     model: str = Field(default=OPENAI_REALTIME_MODEL)
     voice: str = Field(default="marin")
     instructions: Optional[str] = Field(default=None)
+
+
+class GazeSummaryInput(BaseModel):
+    key_aoi_hit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    reference_aoi_hit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    off_target_ratio: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    cut_recovery_ms: Optional[float] = Field(default=None, ge=0.0)
+    gaze_entropy: Optional[float] = Field(default=None, ge=0.0)
+
+
+class SegmentAnalysisRequest(BaseModel):
+    feature_path: Optional[str] = Field(default=None, description="Absolute or relative .npy feature path")
+    subject_id: Optional[int] = Field(default=None, description="Subject id from the cached manifest")
+    trial_id: Optional[int] = Field(default=None, description="Trial id from the cached manifest")
+    stride: int = Field(default=DEFAULT_STRIDE, ge=1, description="Sliding stride on the feature sequence")
+    target_emotion: str = Field(description="Expected target emotion for evaluation")
+    segment_name: Optional[str] = Field(default=None, description="Human-friendly segment name")
+    creative_goal: Optional[str] = Field(default=None, description="What this segment is intended to evoke")
+    expected_moment: Optional[str] = Field(default=None, description="Key beat or highlight to inspect")
+    gaze_summary: Optional[GazeSummaryInput] = Field(default=None, description="Optional gaze statistics for second-stage diagnosis")
 
 
 class ProbabilityItem(BaseModel):
@@ -115,6 +143,41 @@ class EmotionInfo(BaseModel):
     confidence: float
     intensity: float
     stability: float
+
+
+class WindowDiagnosisInfo(BaseModel):
+    window_index: int
+    start_index: int
+    end_index: int
+    dominant_emotion: str
+    confidence: float
+    target_probability: Optional[float] = None
+    match_gap: Optional[float] = None
+    status: str
+    note: str
+
+
+class TargetEvaluationInfo(BaseModel):
+    target_emotion: Optional[str] = None
+    target_match_score: Optional[float] = None
+    target_rank: Optional[int] = None
+    elicitation_gap: Optional[float] = None
+    success: Optional[bool] = None
+    status: str
+    summary: str
+    needs_gaze_followup: bool
+    failed_window_count: int
+    window_diagnostics: List[WindowDiagnosisInfo] = Field(default_factory=list)
+
+
+class DiagnosisInfo(BaseModel):
+    stage: str
+    primary_issue: str
+    secondary_issue: Optional[str] = None
+    evidence: List[str] = Field(default_factory=list)
+    recommendations: List[str] = Field(default_factory=list)
+    followup_actions: List[str] = Field(default_factory=list)
+    failure_windows: List[WindowDiagnosisInfo] = Field(default_factory=list)
 
 
 class AvatarInfo(BaseModel):
@@ -171,10 +234,21 @@ class OrchestrateResponse(BaseModel):
     meta: MetaInfo
     source: SourceInfo
     emotion: EmotionInfo
+    target_evaluation: TargetEvaluationInfo
+    diagnosis: DiagnosisInfo
     avatar: AvatarInfo
     llm: LLMInfo
     tts: TTSInfo
     frontend: FrontendInfo
+
+
+class SegmentAnalysisResponse(BaseModel):
+    meta: MetaInfo
+    source: SourceInfo
+    emotion: EmotionInfo
+    target_evaluation: TargetEvaluationInfo
+    diagnosis: DiagnosisInfo
+    report_markdown: str
 
 
 app = FastAPI(
@@ -200,6 +274,12 @@ _window_len = 0
 
 def _clamp(value: float, low: float, high: float) -> float:
     return float(max(low, min(high, value)))
+
+
+def _model_to_dict(model: BaseModel) -> Dict[str, object]:
+    if hasattr(model, "model_dump"):
+        return model.model_dump()  # type: ignore[attr-defined]
+    return model.dict()
 
 
 def _utc_now() -> str:
@@ -356,6 +436,25 @@ def _project_affect(probabilities: List[Dict[str, float]]) -> Dict[str, float]:
     return {"valence": float(valence), "arousal": float(arousal)}
 
 
+def _normalize_target_or_400(target_emotion: Optional[str]) -> Optional[str]:
+    normalized = normalize_target_emotion(target_emotion)
+    if target_emotion is not None and normalized is None:
+        allowed = ", ".join(sorted(display_emotion(name) for name in EMOTION_AFFECT))
+        raise HTTPException(status_code=400, detail=f"Unsupported target_emotion. Allowed values: {allowed}")
+    return normalized
+
+
+def _coerce_gaze_summary(gaze_summary: Optional[GazeSummaryInput]) -> Optional[Dict[str, float]]:
+    if gaze_summary is None:
+        return None
+    values = {
+        key: value
+        for key, value in _model_to_dict(gaze_summary).items()
+        if value is not None
+    }
+    return values or None
+
+
 def _build_dialogue_style(emotion: str, valence: float, arousal: float) -> str:
     if emotion == "Happy":
         return "温暖、明亮、鼓励式、带一点轻盈玩心"
@@ -502,6 +601,7 @@ def _predict_emotion(feature_path: Path, stride: int) -> Dict[str, object]:
         "tts_style": tts_style,
         "llm_prompt": llm_prompt,
         "window_count": result["window_count"],
+        "window_summaries": result.get("window_summaries", []),
     }
 
 
@@ -1211,6 +1311,48 @@ def _none_tts(tts_style: Dict[str, object], audio_format: str) -> TTSInfo:
     )
 
 
+def _build_target_evaluation_info(
+    emotion_info: EmotionInfo,
+    window_summaries: List[Dict[str, object]],
+    target_emotion: Optional[str],
+) -> TargetEvaluationInfo:
+    payload = build_target_evaluation(
+        dominant_emotion=emotion_info.dominant_emotion,
+        probabilities=[_model_to_dict(item) for item in emotion_info.probabilities],
+        stability=emotion_info.stability,
+        window_summaries=window_summaries,
+        target_emotion=target_emotion,
+    )
+    return TargetEvaluationInfo(**payload)
+
+
+def _build_diagnosis_info(
+    emotion_info: EmotionInfo,
+    target_evaluation: TargetEvaluationInfo,
+    gaze_summary: Optional[Dict[str, float]],
+) -> DiagnosisInfo:
+    payload = build_diagnosis(
+        emotion_info=_model_to_dict(emotion_info),
+        target_evaluation=_model_to_dict(target_evaluation),
+        emotion_affect=EMOTION_AFFECT,
+        gaze_summary=gaze_summary,
+    )
+    return DiagnosisInfo(**payload)
+
+
+def _source_label(
+    feature_path: Path,
+    subject_id: Optional[int],
+    trial_id: Optional[int],
+    fallback: Optional[str] = None,
+) -> str:
+    if fallback:
+        return fallback
+    if subject_id is not None and trial_id is not None:
+        return f"subject {subject_id} / trial {trial_id}"
+    return feature_path.stem
+
+
 def _provider_status() -> Dict[str, object]:
     api_key_ready = bool(_openai_api_key())
     pyttsx3_ready = _optional_import_pyttsx3() is not None
@@ -1270,6 +1412,9 @@ app.mount("/live2d", StaticFiles(directory=str(FRONTEND_DIR.parent / "live2d")),
 
 @app.get("/")
 def root():
+    home_path = FRONTEND_DIR / "home.html"
+    if home_path.exists():
+        return FileResponse(str(home_path))
     return FileResponse(str(FRONTEND_DIR / "index.html"))
 
 
@@ -1330,11 +1475,22 @@ def orchestrate(request: OrchestrateRequest) -> OrchestrateResponse:
 
     request_id = uuid4().hex
     try:
+        target_emotion = _normalize_target_or_400(request.target_emotion)
         feature_path = _resolve_feature_path(request)
         emotion_bundle = _predict_emotion(feature_path, request.stride)
         emotion_info: EmotionInfo = emotion_bundle["emotion"]
         avatar_info: AvatarInfo = emotion_bundle["avatar"]
         tts_style = emotion_bundle["tts_style"]
+        target_evaluation = _build_target_evaluation_info(
+            emotion_info=emotion_info,
+            window_summaries=emotion_bundle["window_summaries"],
+            target_emotion=target_emotion,
+        )
+        diagnosis = _build_diagnosis_info(
+            emotion_info=emotion_info,
+            target_evaluation=target_evaluation,
+            gaze_summary=None,
+        )
         llm_prompt = _build_llm_prompt(
             emotion_info.dominant_emotion,
             emotion_bundle["llm_prompt"]["response_style"],
@@ -1446,6 +1602,8 @@ def orchestrate(request: OrchestrateRequest) -> OrchestrateResponse:
                 client_timestamp=request.client_timestamp,
             ),
             emotion=emotion_info,
+            target_evaluation=target_evaluation,
+            diagnosis=diagnosis,
             avatar=avatar_info,
             llm=llm_info,
             tts=tts_info,
@@ -1456,6 +1614,67 @@ def orchestrate(request: OrchestrateRequest) -> OrchestrateResponse:
                 next_actions=next_actions,
             ),
         )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/analyze_video_segment", response_model=SegmentAnalysisResponse)
+def analyze_video_segment(request: SegmentAnalysisRequest) -> SegmentAnalysisResponse:
+    if _model is None:
+        raise HTTPException(status_code=503, detail="Emotion model is not loaded")
+
+    request_id = uuid4().hex
+    try:
+        target_emotion = _normalize_target_or_400(request.target_emotion)
+        if target_emotion is None:
+            raise HTTPException(status_code=400, detail="target_emotion is required")
+
+        feature_path = _resolve_feature_path(request)
+        emotion_bundle = _predict_emotion(feature_path, request.stride)
+        emotion_info: EmotionInfo = emotion_bundle["emotion"]
+        target_evaluation = _build_target_evaluation_info(
+            emotion_info=emotion_info,
+            window_summaries=emotion_bundle["window_summaries"],
+            target_emotion=target_emotion,
+        )
+        diagnosis = _build_diagnosis_info(
+            emotion_info=emotion_info,
+            target_evaluation=target_evaluation,
+            gaze_summary=_coerce_gaze_summary(request.gaze_summary),
+        )
+        report_markdown = build_editing_report(
+            source_label=_source_label(feature_path, request.subject_id, request.trial_id, request.segment_name),
+            emotion_info=_model_to_dict(emotion_info),
+            target_evaluation=_model_to_dict(target_evaluation),
+            diagnosis=_model_to_dict(diagnosis),
+            creative_goal=request.creative_goal,
+            expected_moment=request.expected_moment,
+        )
+
+        return SegmentAnalysisResponse(
+            meta=MetaInfo(
+                protocol_version=PROTOCOL_VERSION,
+                request_id=request_id,
+                server_timestamp=_utc_now(),
+                model_checkpoint=str(CHECKPOINT_PATH.resolve()),
+                window_len=_window_len,
+                stride=request.stride,
+                window_count=int(emotion_bundle["window_count"]),
+            ),
+            source=SourceInfo(
+                feature_path=str(feature_path.resolve()),
+                subject_id=request.subject_id,
+                trial_id=request.trial_id,
+                session_id=None,
+                client_timestamp=None,
+            ),
+            emotion=emotion_info,
+            target_evaluation=target_evaluation,
+            diagnosis=diagnosis,
+            report_markdown=report_markdown,
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

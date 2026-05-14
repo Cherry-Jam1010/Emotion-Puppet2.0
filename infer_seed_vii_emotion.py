@@ -25,6 +25,23 @@ ID_TO_EMOTION = {
 }
 
 
+def _window_starts(seq_len: int, window_len: int, stride: int) -> List[int]:
+    if seq_len < window_len:
+        raise ValueError(f"Feature length {seq_len} is smaller than window_len {window_len}")
+    return list(range(0, seq_len - window_len + 1, stride))
+
+
+def _probabilities_from_vector(prob_vector: np.ndarray) -> List[Dict[str, float]]:
+    return sorted(
+        (
+            {"emotion": ID_TO_EMOTION[idx], "probability": float(prob)}
+            for idx, prob in enumerate(prob_vector)
+        ),
+        key=lambda item: item["probability"],
+        reverse=True,
+    )
+
+
 def load_manifest(manifest_path: Path) -> List[Dict[str, str]]:
     with manifest_path.open("r", newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
@@ -55,10 +72,7 @@ def load_model(checkpoint_path: Path, device: torch.device) -> Dict[str, object]
 
 def build_windows(feature: np.ndarray, window_len: int, stride: int) -> np.ndarray:
     seq_len = feature.shape[0]
-    if seq_len < window_len:
-        raise ValueError(f"Feature length {seq_len} is smaller than window_len {window_len}")
-
-    starts = list(range(0, seq_len - window_len + 1, stride))
+    starts = _window_starts(seq_len, window_len, stride)
     windows = []
     for start in starts:
         window = feature[start:start + window_len]
@@ -76,6 +90,7 @@ def predict_feature(
     stride: int,
     device: torch.device,
 ) -> Dict[str, object]:
+    starts = _window_starts(feature.shape[0], window_len, stride)
     windows = build_windows(feature, window_len, stride)
     tensor = torch.from_numpy(windows).to(device)
 
@@ -85,20 +100,27 @@ def predict_feature(
 
     mean_probs = probs.mean(axis=0)
     pred_id = int(np.argmax(mean_probs))
-    sorted_pairs = sorted(
-        (
-            {"emotion": ID_TO_EMOTION[idx], "probability": float(prob)}
-            for idx, prob in enumerate(mean_probs)
-        ),
-        key=lambda item: item["probability"],
-        reverse=True,
-    )
+    sorted_pairs = _probabilities_from_vector(mean_probs)
+    window_summaries: List[Dict[str, object]] = []
+    for window_index, window_prob_vector in enumerate(probs):
+        ranked_probs = _probabilities_from_vector(window_prob_vector)
+        window_summaries.append(
+            {
+                "window_index": int(window_index),
+                "start_index": int(starts[window_index]),
+                "end_index": int(starts[window_index] + window_len),
+                "dominant_emotion": ranked_probs[0]["emotion"],
+                "confidence": float(ranked_probs[0]["probability"]),
+                "probabilities": ranked_probs,
+            }
+        )
 
     return {
         "predicted_label_id": pred_id,
         "predicted_emotion": ID_TO_EMOTION[pred_id],
         "window_count": int(windows.shape[0]),
         "probabilities": sorted_pairs,
+        "window_summaries": window_summaries,
     }
 
 

@@ -9,7 +9,13 @@
   const canvas = document.getElementById("live2dCanvas");
   if (!canvas) return;
 
-  const MODEL_URL = window.LIVE2D_MODEL_URL || "/live2d/hiyori/runtime/Hiyori.model3.json";
+  const PRIMARY_MODEL_URL = window.LIVE2D_MODEL_URL || "/live2d/hiyori/runtime/Hiyori.model3.json";
+  const FALLBACK_MODEL_URLS = [
+    PRIMARY_MODEL_URL,
+    "/live2d/ren_pro_zh/runtime/Ren.model3.json",
+  ].filter(function (url, index, list) {
+    return !!url && list.indexOf(url) === index;
+  });
   const WAIT_INTERVAL_MS = 200;
   const WAIT_MAX_ATTEMPTS = 60;
 
@@ -304,6 +310,7 @@
   window.live2dReady = false;
   window.live2dFailed = false;
   window.live2dError = null;
+  window.live2dModelUrl = null;
 
   let live2dApp = null;
   let model = null;
@@ -364,6 +371,50 @@
     amplitude: 0,
     phase: 0,
   };
+
+  function getStageSize() {
+    const stage = canvas.parentElement;
+    if (!stage) {
+      return { width: 540, height: 675 };
+    }
+
+    const rect = stage.getBoundingClientRect();
+    const computed = window.getComputedStyle(stage);
+    const width = Math.max(
+      240,
+      Math.round(rect.width || stage.clientWidth || parseFloat(computed.width) || 540)
+    );
+    const height = Math.max(
+      320,
+      Math.round(rect.height || stage.clientHeight || parseFloat(computed.height) || width * 1.25)
+    );
+
+    return { width, height };
+  }
+
+  function layoutModel() {
+    if (!live2dApp || !model) {
+      return;
+    }
+
+    const screenWidth = Math.max(live2dApp.screen.width, 1);
+    const screenHeight = Math.max(live2dApp.screen.height, 1);
+    const portraitRatio = screenHeight / screenWidth;
+
+    model.anchor.set(0.5, 0.5);
+    model.x = screenWidth / 2;
+    model.y = screenHeight * (portraitRatio > 1.45 ? 0.56 : 0.58);
+
+    const localBounds = typeof model.getLocalBounds === "function"
+      ? model.getLocalBounds()
+      : { width: model.width, height: model.height };
+    const safeWidth = Math.max(localBounds.width, 1);
+    const safeHeight = Math.max(localBounds.height, 1);
+    const widthScale = (screenWidth * 0.9) / safeWidth;
+    const heightScale = (screenHeight * (portraitRatio > 1.45 ? 0.8 : 0.84)) / safeHeight;
+    const scale = Math.min(widthScale, heightScale);
+    model.scale.set(scale);
+  }
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
@@ -609,7 +660,7 @@
       '<path d="M112,73 Q125,68 140,72" stroke="#5a3f7a" stroke-width="2" fill="none" stroke-linecap="round"/>',
       '<path d="M80,115 Q100,122 120,115" stroke="#5a3f7a" stroke-width="2" fill="none" stroke-linecap="round"/>',
       '<ellipse cx="100" cy="200" rx="55" ry="45" fill="#9b7fc8" opacity="0.5"/>',
-      '<text x="100" y="200" text-anchor="middle" dominant-baseline="middle" fill="#c8a4e8" font-size="11" font-family="sans-serif">Hiyori Momose</text>',
+      '<text x="100" y="200" text-anchor="middle" dominant-baseline="middle" fill="#c8a4e8" font-size="11" font-family="sans-serif">Live2D Avatar</text>',
       '<text x="100" y="214" text-anchor="middle" dominant-baseline="middle" fill="#9b7fc8" font-size="9" font-family="sans-serif">Live2D load failed</text>',
       "</svg>",
     ].join("");
@@ -622,16 +673,17 @@
     const stage = canvas.parentElement;
     if (!stage) return;
 
-    const width = stage.clientWidth || 540;
-    const height = Math.round(width * 1.25);
+    const size = getStageSize();
+    const width = size.width;
+    const height = size.height;
     canvas.style.width = width + "px";
     canvas.style.height = height + "px";
+    canvas.style.display = "block";
 
     if (live2dApp) {
+      live2dApp.renderer.resolution = window.devicePixelRatio || 1;
       live2dApp.renderer.resize(width, height);
-      if (model) {
-        model.x = live2dApp.screen.width / 2;
-      }
+      layoutModel();
     }
   }
 
@@ -813,15 +865,23 @@
     window.addEventListener("resize", fitCanvas);
 
     try {
+      if (window.location.protocol === "file:") {
+        throw new Error(
+          "Live2D cannot load from file://. Start the local server and open http://127.0.0.1:8000 instead."
+        );
+      }
+
       const Live2DModel = getLive2DModelCtor();
       if (!Live2DModel) {
         throw new Error("PIXI.live2d.Live2DModel is unavailable");
       }
 
+      const size = getStageSize();
+
       live2dApp = new PIXI.Application({
         view: canvas,
-        width: canvas.clientWidth || 540,
-        height: Math.round((canvas.clientWidth || 540) * 1.25),
+        width: size.width,
+        height: size.height,
         autoDensity: true,
         resolution: window.devicePixelRatio || 1,
         autoStart: true,
@@ -830,16 +890,25 @@
         antialias: true,
       });
 
-      model = await Live2DModel.from(MODEL_URL);
+      let lastError = null;
+      for (const candidateUrl of FALLBACK_MODEL_URLS) {
+        try {
+          model = await Live2DModel.from(candidateUrl);
+          window.live2dModelUrl = candidateUrl;
+          console.info("Live2D: model candidate loaded", candidateUrl);
+          break;
+        } catch (error) {
+          lastError = error;
+          console.warn("Live2D: model candidate failed", candidateUrl, error && error.message);
+        }
+      }
+
+      if (!model) {
+        throw lastError || new Error("No Live2D model candidate could be loaded");
+      }
+
       live2dApp.stage.addChild(model);
-
-      model.anchor.set(0.5, 0.5);
-      model.x = live2dApp.screen.width / 2;
-      model.y = live2dApp.screen.height * 0.58;
-
-      const safeWidth = Math.max(model.width, 1);
-      const scale = (live2dApp.screen.width / safeWidth) * 0.92;
-      model.scale.set(scale);
+      layoutModel();
 
       startMotion("Idle");
       attachSyntheticExpressionDriver();
@@ -847,7 +916,7 @@
       window.live2dReady = true;
       window.live2dFailed = false;
       window.live2dError = null;
-      console.info("Live2D: model loaded");
+      console.info("Live2D: model loaded", window.live2dModelUrl);
 
       window.setTimeout(function () {
         applyExpression("neutral");
