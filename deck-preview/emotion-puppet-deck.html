@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Emotion Puppet — 面向视频创作的情绪激发评估平台</title>
+  <script src="https://cdn.jsdelivr.net/npm/@anthropic-ai/claude-code@latest"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #fdfae7;
+      --primary: #1e2bfa;
+      --text: #111111;
+      --text-muted: #6b6b6b;
+      --text-light: #9a9a9a;
+      --accent-light: rgba(30, 43, 250, 0.07);
+      --accent-medium: rgba(30, 43, 250, 0.13);
+      --border: rgba(30, 43, 250, 0.18);
+      --card-bg: rgba(30, 43, 250, 0.04);
+      --amber: #d97706;
+      --amber-light: rgba(217, 119, 6, 0.08);
+      --green: #059669;
+      --green-light: rgba(5, 150, 105, 0.08);
+      --purple: #7c3aed;
+      --purple-light: rgba(124, 58, 237, 0.08);
+      --red: #dc2626;
+      --red-light: rgba(220, 38, 38, 0.08);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .deck { width: 100vw; height: 100vh; position: relative; overflow: hidden; }
+    .slide {
+      position: absolute; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      display: flex; flex-direction: column;
+      padding: 3.5vh 4vw 9vh;
+      opacity: 0; pointer-events: none;
+      transform: translateX(40px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+      overflow: hidden;
+    }
+    .slide.active { opacity: 1; pointer-events: all; transform: translateX(0); z-index: 10; }
+    .slide.prev { transform: translateX(-40px); }
+    h1, h2, h3, h4 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 600; line-height: 1.1; letter-spacing: -0.02em;
+    }
+    h1 { font-size: clamp(2.8rem, 5vw, 4.2rem); font-weight: 700; }
+    h2 { font-size: clamp(1.7rem, 2.8vw, 2.4rem); margin-bottom: 1.2rem; }
+    h3 { font-size: clamp(1rem, 1.5vw, 1.3rem); font-weight: 500; line-height: 1.3; }
+    h4 {
+      font-size: clamp(0.7rem, 1vw, 0.85rem); font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.09em;
+      color: var(--primary);
+    }
+    p, li { font-size: clamp(0.82rem, 1.05vw, 1rem); line-height: 1.6; color: var(--text-muted); }
+    .slide-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 1.8vh; flex-shrink: 0;
+    }
+    .slide-header h4 { margin: 0; }
+    .tag {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.72rem;
+      font-weight: 500; color: var(--primary);
+      background: var(--accent-light); padding: 0.3rem 0.8rem;
+      border-radius: 100px; border: 1px solid var(--border);
+    }
+    .slide-content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+    /* Navigation */
+    .nav-controls {
+      position: fixed; bottom: 2.5vh; right: 3vw;
+      display: flex; align-items: center; gap: 0.7rem; z-index: 100;
+    }
+    .nav-btn {
+      width: 40px; height: 40px; border-radius: 50%;
+      border: 1.5px solid var(--border);
+      background: var(--bg); color: var(--primary);
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: all 0.2s ease; font-size: 1rem;
+    }
+    .nav-btn:hover { background: var(--primary); color: var(--bg); border-color: var(--primary); }
+    .nav-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+    .slide-counter {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.78rem;
+      font-weight: 500; color: var(--text-muted); letter-spacing: 0.05em;
+      position: fixed; bottom: 2.5vh; left: 3vw; z-index: 100;
+    }
+    .progress-bar {
+      position: fixed; bottom: 0; left: 0; height: 3px;
+      background: var(--primary); transition: width 0.4s ease; z-index: 100;
+    }
+    .accent-line { width: 50px; height: 3px; background: var(--primary); border-radius: 2px; margin-bottom: 1.2rem; }
+
+    /* ── Layout: Cover ── */
+    .layout-cover { justify-content: center; align-items: flex-start; padding-left: 8vw; }
+    .layout-cover h1 { max-width: 58vw; margin-bottom: 1.2rem; line-height: 1.05; }
+    .layout-cover .subtitle { font-size: clamp(1rem, 1.4vw, 1.2rem); color: var(--text-muted); max-width: 38vw; margin-bottom: 2.5rem; font-weight: 400; }
+    .layout-cover .meta { font-family: 'Space Grotesk', sans-serif; font-size: 0.78rem; color: var(--text-light); letter-spacing: 0.05em; }
+    .layout-cover .cover-decoration {
+      position: absolute; top: 0; right: 0; width: 30vw; height: 100vh;
+      background: var(--accent-light); clip-path: polygon(25% 0, 100% 0, 100% 100%, 0% 100%);
+    }
+    .cover-badge {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      background: var(--accent-light); border: 1px solid var(--border);
+      padding: 0.4rem 1rem; border-radius: 100px;
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.8rem; font-weight: 600;
+      color: var(--primary); margin-bottom: 1.5rem; letter-spacing: 0.03em;
+    }
+    .cover-badge .dot { width: 7px; height: 7px; background: var(--green); border-radius: 50%; }
+    .cover-pillars {
+      display: flex; gap: 1.2rem; margin-top: 1.5rem; flex-wrap: wrap;
+    }
+    .pillar-chip {
+      display: flex; align-items: center; gap: 0.4rem;
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.78rem; font-weight: 500;
+      color: var(--text-muted); background: var(--card-bg);
+      border: 1px solid var(--border); padding: 0.35rem 0.8rem; border-radius: 100px;
+    }
+
+    /* ── Layout: Section divider ── */
+    .layout-section { justify-content: center; align-items: center; text-align: center; }
+    .layout-section h1 { font-size: clamp(3rem, 6vw, 5rem); max-width: 70vw; }
+    .layout-section .section-num {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.75rem; font-weight: 600;
+      color: var(--primary); letter-spacing: 0.15em; text-transform: uppercase;
+      margin-bottom: 1.5rem;
+    }
+    .layout-section .accent-line { width: 60px; height: 4px; margin: 1.5rem auto 0; }
+
+    /* ── Layout: Problem / Solution cards ── */
+    .layout-problem .cards-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.2rem;
+      margin-top: 0.5rem; flex: 1;
+    }
+    .problem-card {
+      padding: 1.4rem 1.5rem; border-radius: 14px;
+      border: 1.5px solid var(--border); background: var(--card-bg);
+      display: flex; flex-direction: column; gap: 0.8rem;
+    }
+    .problem-card.pain { border-color: rgba(220, 38, 38, 0.25); background: var(--red-light); }
+    .problem-card.solution { border-color: rgba(5, 150, 105, 0.25); background: var(--green-light); }
+    .problem-card.emotion { border-color: rgba(124, 58, 237, 0.25); background: var(--purple-light); }
+    .problem-card .card-icon {
+      width: 38px; height: 38px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.2rem; margin-bottom: 0.2rem;
+    }
+    .problem-card.pain .card-icon { background: rgba(220, 38, 38, 0.12); }
+    .problem-card.solution .card-icon { background: rgba(5, 150, 105, 0.12); }
+    .problem-card.emotion .card-icon { background: rgba(124, 58, 237, 0.12); }
+    .problem-card h3 { margin-bottom: 0; font-size: clamp(0.95rem, 1.3vw, 1.1rem); }
+    .problem-card p { font-size: clamp(0.78rem, 0.95vw, 0.9rem); line-height: 1.55; }
+    .card-tag {
+      display: inline-block; font-family: 'Space Grotesk', sans-serif;
+      font-size: 0.68rem; font-weight: 700; letter-spacing: 0.1em;
+      text-transform: uppercase; padding: 0.2rem 0.6rem;
+      border-radius: 100px; margin-bottom: 0.2rem;
+    }
+    .pain .card-tag { background: rgba(220, 38, 38, 0.12); color: var(--red); }
+    .solution .card-tag { background: rgba(5, 150, 105, 0.12); color: var(--green); }
+    .emotion .card-tag { background: rgba(124, 58, 237, 0.12); color: var(--purple); }
+
+    /* ── Layout: Emotion middleware concept ── */
+    .layout-emotion .emotion-body { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; flex: 1; margin-top: 0.3rem; align-items: center; }
+    .emotion-left { display: flex; flex-direction: column; gap: 1rem; }
+    .emotion-flow {
+      display: flex; flex-direction: column; gap: 0.6rem;
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.2rem 1.4rem;
+    }
+    .flow-step {
+      display: flex; align-items: center; gap: 0.9rem;
+      padding: 0.7rem 1rem; border-radius: 8px;
+      background: var(--bg); border: 1px solid var(--border);
+      font-size: clamp(0.8rem, 0.98vw, 0.92rem);
+    }
+    .flow-step .step-num {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.7rem; font-weight: 700;
+      color: var(--primary); background: var(--accent-light);
+      width: 22px; height: 22px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .flow-step .step-text { color: var(--text); font-weight: 500; }
+    .flow-arrow { text-align: center; color: var(--primary); font-size: 1.2rem; opacity: 0.5; padding: 0.2rem 0; }
+    .emotion-right { display: flex; flex-direction: column; gap: 1rem; }
+    .emotion-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.9rem; }
+    .e-stat {
+      padding: 1rem 1.2rem; border-radius: 12px;
+      background: var(--card-bg); border: 1px solid var(--border);
+    }
+    .e-stat .e-val { font-family: 'Space Grotesk', sans-serif; font-size: clamp(1.6rem, 2.2vw, 2rem); font-weight: 700; color: var(--primary); line-height: 1; }
+    .e-stat .e-label { font-size: clamp(0.75rem, 0.9vw, 0.85rem); color: var(--text-muted); margin-top: 0.4rem; line-height: 1.4; }
+    .emotion-highlight {
+      padding: 1rem 1.3rem; border-radius: 12px;
+      background: var(--accent-light); border-left: 4px solid var(--primary);
+    }
+    .emotion-highlight p { color: var(--text); font-weight: 500; font-size: clamp(0.88rem, 1.05vw, 1rem); }
+
+    /* ── Layout: Pipeline Architecture ── */
+    .layout-pipeline .pipeline-body { display: grid; grid-template-columns: 1fr 1.2fr; gap: 2.5rem; flex: 1; margin-top: 0.3rem; align-items: start; }
+    .pipeline-left { display: flex; flex-direction: column; gap: 0.9rem; }
+    .pipeline-steps { display: flex; flex-direction: column; gap: 0.6rem; }
+    .pipe-step {
+      display: flex; gap: 0.9rem; align-items: flex-start;
+      padding: 0.85rem 1.1rem; border-radius: 10px;
+      background: var(--card-bg); border: 1px solid var(--border);
+    }
+    .pipe-step .pipe-icon {
+      width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.95rem;
+    }
+    .pipe-step .pipe-icon.eeg { background: rgba(30, 43, 250, 0.1); }
+    .pipe-step .pipe-icon.face { background: rgba(217, 119, 6, 0.1); }
+    .pipe-step .pipe-icon.orch { background: rgba(124, 58, 237, 0.1); }
+    .pipe-step .pipe-icon.avatar { background: rgba(5, 150, 105, 0.1); }
+    .pipe-step h3 { font-size: clamp(0.88rem, 1.05vw, 0.95rem); margin-bottom: 0.3rem; }
+    .pipe-step p { font-size: clamp(0.75rem, 0.9vw, 0.85rem); line-height: 1.5; }
+    .pipeline-right { display: flex; flex-direction: column; gap: 0.9rem; }
+    .capability-card {
+      padding: 1rem 1.3rem; border-radius: 12px;
+      background: var(--card-bg); border: 1px solid var(--border);
+    }
+    .capability-card h3 { font-size: clamp(0.9rem, 1.05vw, 0.98rem); margin-bottom: 0.5rem; }
+    .capability-card p { font-size: clamp(0.75rem, 0.9vw, 0.85rem); }
+    .cap-tag {
+      display: inline-block; font-family: 'Space Grotesk', sans-serif;
+      font-size: 0.65rem; font-weight: 700; letter-spacing: 0.1em;
+      text-transform: uppercase; padding: 0.2rem 0.55rem;
+      border-radius: 100px; margin-bottom: 0.5rem;
+    }
+    .cap-tag.eeg { background: rgba(30, 43, 250, 0.1); color: var(--primary); }
+    .cap-tag.face { background: rgba(217, 119, 6, 0.1); color: var(--amber); }
+    .cap-tag.fusion { background: rgba(124, 58, 237, 0.1); color: var(--purple); }
+    .cap-tag.avatar { background: rgba(5, 150, 105, 0.1); color: var(--green); }
+
+    /* ── Layout: What it enables ── */
+    .layout-enable .enable-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;
+      margin-top: 0.5rem; flex: 1; align-content: start;
+    }
+    .enable-card {
+      padding: 1.2rem 1.3rem; border-radius: 14px;
+      background: var(--card-bg); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 0.6rem;
+    }
+    .enable-card .enable-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.1rem; margin-bottom: 0.2rem;
+    }
+    .enable-card h3 { font-size: clamp(0.9rem, 1.1vw, 1rem); }
+    .enable-card p { font-size: clamp(0.75rem, 0.88vw, 0.85rem); line-height: 1.5; }
+
+    /* ── Layout: Roadmap ── */
+    .layout-roadmap .roadmap-body { display: grid; grid-template-columns: 1.3fr 1fr; gap: 2.5rem; flex: 1; margin-top: 0.3rem; }
+    .roadmap-left { display: flex; flex-direction: column; gap: 0.8rem; }
+    .roadmap-right { display: flex; flex-direction: column; gap: 0.8rem; }
+    .road-item {
+      display: flex; gap: 1rem; padding: 1rem 1.2rem;
+      border-radius: 12px; background: var(--card-bg);
+      border: 1px solid var(--border);
+    }
+    .road-item.active { border-color: rgba(30, 43, 250, 0.35); background: var(--accent-light); }
+    .road-item.planned { border-style: dashed; opacity: 0.8; }
+    .road-badge {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.65rem; font-weight: 700;
+      letter-spacing: 0.1em; text-transform: uppercase;
+      padding: 0.2rem 0.6rem; border-radius: 100px; flex-shrink: 0;
+      align-self: flex-start; margin-top: 0.1rem;
+    }
+    .road-badge.now { background: var(--primary); color: #fff; }
+    .road-badge.next { background: var(--amber-light); color: var(--amber); border: 1px solid rgba(217, 119, 6, 0.25); }
+    .road-badge.future { background: var(--purple-light); color: var(--purple); border: 1px solid rgba(124, 58, 237, 0.2); }
+    .road-item h3 { font-size: clamp(0.88rem, 1.05vw, 0.98rem); margin-bottom: 0.3rem; }
+    .road-item p { font-size: clamp(0.75rem, 0.88vw, 0.85rem); }
+    .vstack { display: flex; flex-direction: column; gap: 0.6rem; }
+    .vision-box {
+      padding: 1.2rem 1.4rem; border-radius: 14px;
+      background: var(--accent-light); border: 1.5px solid var(--border);
+    }
+    .vision-box h3 { font-size: clamp(0.95rem, 1.15vw, 1.05rem); margin-bottom: 0.5rem; }
+    .vision-box p { font-size: clamp(0.78rem, 0.95vw, 0.9rem); }
+    .vision-tags { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+    .v-tag { font-family: 'Space Grotesk', sans-serif; font-size: 0.68rem; font-weight: 600; color: var(--primary); background: rgba(30, 43, 250, 0.08); padding: 0.2rem 0.6rem; border-radius: 100px; }
+
+    /* ── Layout: End / Thank you ── */
+    .layout-end { justify-content: center; align-items: center; text-align: center; }
+    .layout-end h1 { font-size: clamp(3rem, 6vw, 5rem); max-width: 65vw; margin-bottom: 1.5rem; }
+    .layout-end .subtitle { font-size: clamp(1rem, 1.4vw, 1.2rem); color: var(--text-muted); max-width: 45vw; margin-bottom: 3rem; }
+    .end-links { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; }
+    .end-link {
+      display: flex; align-items: center; gap: 0.5rem;
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.85rem; font-weight: 600;
+      color: var(--primary); background: var(--accent-light);
+      border: 1.5px solid var(--border); padding: 0.6rem 1.2rem;
+      border-radius: 100px; text-decoration: none;
+    }
+
+    /* Emotion class badges */
+    .emotion-chips { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.4rem; }
+    .emo-chip {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.7rem; font-weight: 600;
+      padding: 0.25rem 0.7rem; border-radius: 100px;
+    }
+    .emo-chip.positive { background: rgba(5, 150, 105, 0.1); color: var(--green); }
+    .emo-chip.negative { background: rgba(220, 38, 38, 0.1); color: var(--red); }
+    .emo-chip.neutral { background: rgba(107, 107, 107, 0.1); color: var(--text-muted); }
+
+    /* Model architecture visual */
+    .model-flow {
+      display: flex; align-items: center; gap: 0.5rem;
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 10px; padding: 0.9rem 1.1rem; margin-top: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .model-box {
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.75rem; font-weight: 600;
+      padding: 0.35rem 0.7rem; border-radius: 6px;
+      background: var(--accent-light); color: var(--primary);
+      border: 1px solid var(--border);
+    }
+    .model-arrow { color: var(--primary); opacity: 0.4; font-size: 1rem; }
+    .model-dim { font-family: 'Space Grotesk', sans-serif; font-size: 0.7rem; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+<div class="deck">
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 1: Cover -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-cover active" data-slide="1">
+    <div class="cover-decoration"></div>
+    <div class="slide-content" style="justify-content: center;">
+      <div class="cover-badge"><span class="dot"></span> Multimodal Emotion Analysis Prototype</div>
+      <h1>Emotion Puppet</h1>
+      <p class="subtitle">面向视频创作的多模态情绪激发评估平台</p>
+      <div class="meta">基于脑电 + 面部追踪 + Live2D Avatar 的情感中间层</div>
+      <div class="cover-pillars">
+        <div class="pillar-chip">🧠 EEG 情绪识别</div>
+        <div class="pillar-chip">📷 面部追踪</div>
+        <div class="pillar-chip">🎭 Live2D Avatar</div>
+        <div class="pillar-chip">🔬 深度诊断</div>
+        <div class="pillar-chip">🎬 达芬奇扩展（规划中）</div>
+        <div class="pillar-chip">🌐 Edge 拓展（规划中）</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 2: Problem & Emotional Middleware -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-problem" data-slide="2">
+    <div class="slide-header">
+      <h4>Problem &amp; Solution</h4>
+      <span class="tag">情绪缺口</span>
+    </div>
+    <div class="slide-content">
+      <div class="cards-grid">
+        <!-- Pain point -->
+        <div class="problem-card pain">
+          <span class="card-tag">市场痛点</span>
+          <h3>创作者对观众情绪一无所知</h3>
+          <p>短视频、电影、广告创作依赖直觉判断「这段有没有打动观众」。但没有任何客观反馈机制——创作者盲飞，观众情绪无法量化。</p>
+          <div style="margin-top: auto;">
+            <p style="font-style: italic; color: var(--red); font-size: 0.82rem; font-weight: 500;">「我不知道观众看这段是什么感受」</p>
+          </div>
+        </div>
+        <!-- Middleware concept -->
+        <div class="problem-card emotion">
+          <span class="card-tag">核心创新：情感中间层</span>
+          <h3>在「内容」和「情绪反应」之间架桥</h3>
+          <p>Emotion Puppet 不是情绪识别工具，而是<strong style="color:var(--text);">情感中间层</strong>：读取观众的生理信号（EEG）和行为信号（面部），输出情绪诊断 + 可视化反馈，让创作者真正「看见」观众的感受。</p>
+          <div style="margin-top: auto;">
+            <p style="color: var(--purple); font-weight: 600; font-size: 0.85rem;">输入：内容片段 → 生理/行为信号 → 诊断 + 反馈 → 输出：量化情绪 + 创作建议</p>
+          </div>
+        </div>
+        <!-- Solution 1 -->
+        <div class="problem-card solution">
+          <span class="card-tag">解决方案 A</span>
+          <h3>EEG 情绪识别引擎</h3>
+          <p>基于 SEED-VII 数据集（20人 × 1600试次），利用 Conv1D 模型对 7 类情绪进行分类，并投影到 Valence-Arousal 连续空间，量化情绪强度与稳定性。</p>
+          <div class="emotion-chips">
+            <span class="emo-chip negative">Anger</span>
+            <span class="emo-chip negative">Disgust</span>
+            <span class="emo-chip negative">Fear</span>
+            <span class="emo-chip positive">Happy</span>
+            <span class="emo-chip neutral">Neutral</span>
+            <span class="emo-chip neutral">Sad</span>
+            <span class="emo-chip neutral">Surprise</span>
+          </div>
+        </div>
+        <!-- Solution 2 -->
+        <div class="problem-card solution">
+          <span class="card-tag">解决方案 B</span>
+          <h3>实时面部情绪追踪</h3>
+          <p>浏览器端离线运行 face-api.js，无需外网连接，即可实时识别观众面部的主导情绪与置信度。结合 EEG 整段判断，形成多模态融合。</p>
+          <div style="margin-top: 0.5rem;">
+            <p style="color: var(--green); font-weight: 600; font-size: 0.82rem;">✓ 完全离线运行 &nbsp; ✓ 零 API 依赖 &nbsp; ✓ 实时响应</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 3: Technical Pipeline -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-pipeline" data-slide="3">
+    <div class="slide-header">
+      <h4>Technical Architecture</h4>
+      <span class="tag">技术架构</span>
+    </div>
+    <div class="slide-content">
+      <div class="pipeline-body">
+        <!-- Left: pipeline steps -->
+        <div class="pipeline-left">
+          <div class="pipe-step">
+            <div class="pipe-icon eeg">🧠</div>
+            <div>
+              <h3>EEG 情绪识别</h3>
+              <p>62导脑电帽采集 → SEED-VII缓存特征(de_LDS, 310维) → Conv1D分类器 → 7类情绪概率 + Valence/Arousal投影</p>
+              <div class="model-flow">
+                <span class="model-box">输入: 310维特征</span>
+                <span class="model-arrow">→</span>
+                <span class="model-box">Conv1D: 310→256→128→64→7</span>
+                <span class="model-arrow">→</span>
+                <span class="model-box">Softmax</span>
+                <span class="model-arrow">→</span>
+                <span class="model-box">7类概率</span>
+              </div>
+            </div>
+          </div>
+          <div class="pipe-step">
+            <div class="pipe-icon face">📷</div>
+            <div>
+              <h3>面部情绪追踪</h3>
+              <p>摄像头实时采集 → face-api.js 本地推理 → 7类面部情绪 + 置信度 → 融合进情绪评估</p>
+            </div>
+          </div>
+          <div class="pipe-step">
+            <div class="pipe-icon orch">⚙️</div>
+            <div>
+              <h3>情绪编排引擎</h3>
+              <p>EEG 整段判断 + 面部时序追踪 → 目标情绪匹配得分 → 激发差值(Elicitation Gap) → 失败时间窗定位</p>
+            </div>
+          </div>
+          <div class="pipe-step">
+            <div class="pipe-icon avatar">🎭</div>
+            <div>
+              <h3>Live2D Avatar 反馈</h3>
+              <p>根据情绪类别驱动 Hiyori 虚拟人切换表情与动画（9种待机动作），配合呼吸频率、眨眼、情绪爆发等合成动画</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: capabilities -->
+        <div class="pipeline-right">
+          <div class="capability-card">
+            <span class="cap-tag eeg">EEG 核心能力</span>
+            <h3>目标情绪评估</h3>
+            <p>设置目标情绪 Y*，计算匹配得分 target_match_score = P(Y*) 与激发差值 elicitation_gap = max(0, P_max − P(Y*))</p>
+          </div>
+          <div class="capability-card">
+            <span class="cap-tag fusion">融合分析</span>
+            <h3>深度诊断报告</h3>
+            <p>定位失败时间窗，分析内容/镜头/节奏/注意力引导归因，输出 markdown 格式创作优化建议。</p>
+          </div>
+          <div class="capability-card">
+            <span class="cap-tag face">面部追踪</span>
+            <h3>实时情绪时序</h3>
+            <p>视频回放时在时间轴上绘制面部主导情绪曲线，对齐视频帧，支持时间窗口回放与局部情绪聚焦。</p>
+          </div>
+          <div class="capability-card">
+            <span class="cap-tag avatar">Avatar 反馈</span>
+            <h3>情绪可视化</h3>
+            <p>高唤醒情绪（快乐/愤怒/恐惧/惊讶）→ 夸张动画模式；低唤醒情绪（悲伤/厌恶）→ 克制待机模式；呼吸频率同步情绪强度。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 4: What it enables -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-enable" data-slide="4">
+    <div class="slide-header">
+      <h4>Core Capabilities</h4>
+      <span class="tag">核心能力</span>
+    </div>
+    <div class="slide-content">
+      <div class="enable-grid">
+        <div class="enable-card" style="background: var(--accent-light); border-color: rgba(30,43,250,0.2);">
+          <div class="enable-icon" style="background: rgba(30,43,250,0.12);">📊</div>
+          <h3>目标情绪评分</h3>
+          <p>对任意视频片段设置目标情绪，系统量化「这段有没有成功激发目标情绪」，输出 0~1 的匹配分数。</p>
+        </div>
+        <div class="enable-card">
+          <div class="enable-icon" style="background: rgba(217,119,6,0.1);">🔍</div>
+          <h3>失败时间窗诊断</h3>
+          <p>精确定位情绪激发失败的时间窗口，分析问题出在内容本身、镜头语言、叙事节奏还是注意力引导。</p>
+        </div>
+        <div class="enable-card">
+          <div class="enable-icon" style="background: rgba(5,150,105,0.1);">🎭</div>
+          <h3>Live2D 情绪可视化</h3>
+          <p>虚拟人 Hiyori 根据情绪状态实时切换表情、动画、唇形和呼吸频率，将抽象情绪转化为直观可感知的视觉反馈。</p>
+        </div>
+        <div class="enable-card">
+          <div class="enable-icon" style="background: rgba(124,58,237,0.1);">📋</div>
+          <h3>Markdown 诊断报告</h3>
+          <p>自动生成包含主导情绪、概率分布、Valence/Arousal 坐标、失败归因与创作建议的结构化报告，可直接导出使用。</p>
+        </div>
+        <div class="enable-card">
+          <div class="enable-icon" style="background: rgba(220,38,38,0.1);">⏱️</div>
+          <h3>情绪时序回放</h3>
+          <p>在视频下方绘制实时情绪曲线，支持拖动时间窗口回放任意段落，对齐视频帧观察面部情绪变化。</p>
+        </div>
+        <div class="enable-card" style="background: var(--amber-light); border-color: rgba(217,119,6,0.2);">
+          <div class="enable-icon" style="background: rgba(217,119,6,0.15);">🔗</div>
+          <h3>情感中间层定位</h3>
+          <p>作为「内容 → 情绪」之间的翻译层，连接 LLM（文本生成）、TTS（语音合成）、Avatar（视觉反馈），形成完整情绪交互闭环。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 5: Roadmap -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-roadmap" data-slide="5">
+    <div class="slide-header">
+      <h4>Roadmap &amp; Vision</h4>
+      <span class="tag">未来规划</span>
+    </div>
+    <div class="slide-content">
+      <div class="roadmap-body">
+        <!-- Roadmap items -->
+        <div class="roadmap-left">
+          <div class="road-item active">
+            <span class="road-badge now">已上线</span>
+            <div>
+              <h3>当前版本：EEG + 面部 + Avatar 联动</h3>
+              <p>完整的 SEED-VII 情绪推理流程，目标情绪评估，Live2D Hiyori 驱动，离线面部追踪，Markdown 诊断报告生成。</p>
+            </div>
+          </div>
+          <div class="road-item planned">
+            <span class="road-badge next">下一步</span>
+            <div>
+              <h3>达芬奇 API 深度集成</h3>
+              <p>直接读取 Premiere Pro 项目文件，读取时间线、元数据、镜头信息；根据情绪分析结果自动建议剪辑点（Cut）、过渡位置（Transition）、背景音乐替换段落；将情感数据嵌入达芬奇标记轨道（Markers）。</p>
+            </div>
+          </div>
+          <div class="road-item planned">
+            <span class="road-badge future">规划中</span>
+            <div>
+              <h3>Edge 浏览器扩展</h3>
+              <p>作为浏览器扩展，用户在 YouTube / B站 / Netflix 等平台观看视频时，扩展自动激活 Avatar，实时显示情绪反馈；提供云端面板聚合多用户情绪数据；内容创作者可查看真实观众情绪分布。</p>
+            </div>
+          </div>
+          <div class="road-item planned">
+            <span class="road-badge future">规划中</span>
+            <div>
+              <h3>达芬奇情绪数据库</h3>
+              <p>建立行业情绪基准库（喜剧片 / 恐怖片 / 广告片等），新内容可对比同类作品的情绪激发水平，辅助内容策划与受众分析。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Vision & Team -->
+        <div class="roadmap-right">
+          <div class="vision-box">
+            <h3>愿景</h3>
+            <p>让每一位创作者都能「看见」观众的感受，从直觉创作升级为数据驱动的情绪工程。</p>
+            <div class="vision-tags">
+              <span class="v-tag">量化反馈</span>
+              <span class="v-tag">情感中间层</span>
+              <span class="v-tag">多模态融合</span>
+              <span class="v-tag">创作赋能</span>
+            </div>
+          </div>
+          <div class="road-item">
+            <span class="road-badge now">已集成</span>
+            <div>
+              <h3>LLM 文本生成</h3>
+              <p>支持豆包 / OpenAI 兼容接口 / 本地 stub，生成情绪匹配的对话文本；支持情感风格控制（克制、温暖、灵动等）。</p>
+            </div>
+          </div>
+          <div class="road-item">
+            <span class="road-badge now">已集成</span>
+            <div>
+              <h3>TTS 语音合成</h3>
+              <p>支持 Edge TTS、EmotiVoice、Pyttsx3、Piper、OpenAI 等多种语音引擎，语音风格（语速/音高/停顿）随情绪自动调节。</p>
+            </div>
+          </div>
+          <div class="road-item">
+            <span class="road-badge now">已集成</span>
+            <div>
+              <h3>完整的情感闭环</h3>
+              <p>EEG/面部识别 → 情绪诊断 → LLM生成 → TTS播报 → Avatar可视化，形成端到端的观众情绪交互体验。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════ -->
+  <!-- SLIDE 6: Thank you -->
+  <!-- ══════════════════════════════════════ -->
+  <div class="slide layout-end" data-slide="6">
+    <div class="slide-content" style="justify-content: center; align-items: center;">
+      <div class="accent-line" style="margin: 0 auto 1.5rem;"></div>
+      <h1>感谢观看</h1>
+      <p class="subtitle">Emotion Puppet — 面向视频创作的多模态情绪激发评估平台</p>
+      <div class="end-links">
+        <a class="end-link" href="https://github.com/Cherry-Jam1010/emotional_puppet">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          GitHub
+        </a>
+        <div class="end-link" style="cursor: default;">
+          🧠 EEG · 📷 面部 · 🎭 Avatar · 🔬 诊断
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Navigation -->
+<div class="slide-counter"><span id="currentSlide">1</span> / <span id="totalSlides">6</span></div>
+<div class="progress-bar" id="progressBar" style="width: 16.6%;"></div>
+<div class="nav-controls">
+  <button class="nav-btn" id="prevBtn" disabled>←</button>
+  <button class="nav-btn" id="nextBtn">→</button>
+</div>
+
+<script>
+(function() {
+  const slides = document.querySelectorAll('.slide');
+  const total = slides.length;
+  let current = 0;
+
+  const counter = document.getElementById('currentSlide');
+  const totalEl = document.getElementById('totalSlides');
+  const progress = document.getElementById('progressBar');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+
+  totalEl.textContent = total;
+
+  function goTo(index) {
+    if (index < 0 || index >= total) return;
+    slides[current].classList.remove('active');
+    slides[current].classList.add('prev');
+    setTimeout(() => slides[current < index ? current : index].classList.remove('prev'), 450);
+    current = index;
+    slides[current].classList.add('active');
+    slides[current].classList.remove('prev');
+    counter.textContent = current + 1;
+    progress.style.width = ((current + 1) / total * 100) + '%';
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = current === total - 1;
+    try { history.replaceState(null, '', '#' + (current + 1)); } catch(e) {}
+  }
+
+  prevBtn.addEventListener('click', () => goTo(current - 1));
+  nextBtn.addEventListener('click', () => goTo(current + 1));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); goTo(current + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goTo(current - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); goTo(0); }
+    else if (e.key === 'End') { e.preventDefault(); goTo(total - 1); }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); goTo(0); }
+    else if (/^[1-9]$/.test(e.key)) { goTo(Math.min(parseInt(e.key) - 1, total - 1)); }
+  });
+
+  // Touch support
+  let touchStartX = 0;
+  document.addEventListener('touchstart', (e) => { touchStartX = e.touches[0].clientX; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    if (Math.abs(dx) > 50) { dx < 0 ? goTo(current + 1) : goTo(current - 1); }
+  });
+
+  // Init from hash
+  const h = location.hash.match(/^#(\d+)$/);
+  if (h) { const n = parseInt(h[1]) - 1; if (n >= 0 && n < total) goTo(n); }
+})();
+</script>
+</body>
+</html>
