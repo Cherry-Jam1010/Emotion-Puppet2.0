@@ -1,0 +1,1 @@
+"""Emotion Puppet Backend Application"""
